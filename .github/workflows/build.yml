@@ -1,0 +1,37 @@
+name: DNS list
+on:
+  schedule:
+    - cron: '23 19 * * 2'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [allow.txt, deny.txt, build.py, test_build.py, update.sh, smoke.sh, .github/workflows/build.yml]
+permissions:
+  contents: write
+concurrency: dns-release
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest -v
+      - run: sh smoke.sh
+      - name: Prepare and check
+        run: |
+          set -eu
+          curl -fsSL --proto '=https' --retry 3 --max-time 45 --max-filesize 3000000 https://raw.githubusercontent.com/AdAway/adaway.github.io/master/hosts.txt -o upstream.txt
+          python3 build.py upstream.txt
+          sha256sum ads.hosts > ads.sha256
+          sha256sum upstream.txt >> NOTICE.txt
+          cat NOTICE.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="dns-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "$tag" --notes-file NOTICE.txt ads.hosts ads.sha256 NOTICE.txt
